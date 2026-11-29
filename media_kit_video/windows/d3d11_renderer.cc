@@ -47,6 +47,13 @@ void D3D11Renderer::SetSize(int32_t width, int32_t height) {
   }
 }
 
+bool D3D11Renderer::ProducerPromoteCompleted() {
+  if (mailbox_swap_chain_) {
+    return mailbox_swap_chain_->ProducerPromoteCompleted();
+  }
+  return false;
+}
+
 void D3D11Renderer::ProducerCommit() {
   if (mailbox_swap_chain_) {
     mailbox_swap_chain_->ProducerCommit();

@@ -23,19 +23,18 @@
 #include "utils.h"
 
 // D3D11Renderer creates a D3D11 device and owns a MailboxSwapChain that
-// implements the lock-free triple-buffer mailbox between the libmpv rendering
-// thread (producer) and Flutter's render thread (consumer).
+// implements the lock-free 4-slot fence-gated mailbox between the libmpv
+// rendering thread (producer) and Flutter's render thread (consumer), backed
+// by a single persistent DXGI shared presentation texture.
 //
-// The device is handed to mpv through mpv_d3d11_init_params.  For every frame
-// the plugin passes render_target() to mpv_render_context_render() as
-// mpv_d3d11_fbo::tex and mpv submits its GPU work into it.  The plugin then
-// calls ProducerCommit(), which (a) signals a fence on the submitted work,
-// (b) non-blockingly checks the *previous* frame's fence and, if already
-// GPU-complete, promotes it to latest_completed_slot_, and (c) atomically
-// publishes write_slot_ as the new pending frame.  Flutter's
-// GpuSurfaceTexture callback calls ConsumerAcquire() — a single acquire
-// load of latest_completed_slot_ — to receive the DXGI shared HANDLE of
-// the newest confirmed frame, with no copy, no flush, and no OS lock.
+// Before each mpv_render_context_render() call, ProducerPromoteCompleted()
+// non-blockingly polls the previous pending slot's fence; if already
+// GPU-complete (so the immediate-context queue is drained), it copies that
+// slot into the persistent shared texture and flushes. ProducerCommit() then
+// signals the new write slot's fence and publishes it as pending. Flutter's
+// GpuSurfaceTexture callback calls ConsumerAcquire() to receive the constant
+// DXGI shared HANDLE so ExternalTextureD3d reuses its cached EGLSurface instead
+// of recreating it on every frame.
 class D3D11Renderer {
  public:
   int32_t width() const { return width_; }
@@ -65,15 +64,18 @@ class D3D11Renderer {
   // Must be called from the producer thread only.
   void SetSize(int32_t width, int32_t height);
 
+  // Called from the producer thread BEFORE mpv_render_context_render submits
+  // the next frame. Non-blockingly promotes the previous pending frame into
+  // the persistent shared presentation texture if its GPU fence is complete.
+  bool ProducerPromoteCompleted();
+
   // Called from the producer thread (mpv thread pool) after
-  // mpv_render_context_render returns.  Signals the frame fence, then
-  // non-blockingly attempts to promote the previous pending frame to
-  // latest_completed_slot_, and finally publishes the new pending frame.
+  // mpv_render_context_render returns. Signals the current write slot's fence
+  // and publishes it as the new pending frame.
   void ProducerCommit();
 
   // Called from the consumer thread (Flutter GpuSurfaceTexture callback).
-  // Returns the DXGI shared HANDLE of the most recent fence-confirmed frame
-  // via a single atomic load — no fence poll, no flush, no stall.
+  // Returns the persistent DXGI shared HANDLE for the current dimensions.
   HANDLE ConsumerAcquire();
 
   // Returns the DXGI shared HANDLE for the current read slot without

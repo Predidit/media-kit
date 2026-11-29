@@ -167,6 +167,11 @@ void VideoOutput::Render() {
   if (texture_id_) {
     // H/W
     if (d3d11_renderer_ != nullptr) {
+      // Non-blockingly copy any already fence-completed previous frame into
+      // the persistent shared presentation texture BEFORE mpv submits new GPU
+      // work, so heavy shaders (e.g., Anime4K) never sit ahead of the copy.
+      d3d11_renderer_->ProducerPromoteCompleted();
+
       // mpv renders into the mailbox slot owned by the producer and flushes
       // its work to the immediate context before returning.
       mpv_d3d11_fbo fbo = {d3d11_renderer_->render_target()};

@@ -48,49 +48,49 @@ HRESULT MailboxSwapChain::Create(ID3D11Device* device,
   return S_OK;
 }
 
+bool MailboxSwapChain::ProducerPromoteCompleted() {
+  uint32_t snap = mailbox_state_.load(std::memory_order_acquire);
+  if (!(snap & (1u << 6))) {  // !has_pending
+    return false;
+  }
+
+  const int pend = static_cast<int>((snap >> 4) & 0x3u);
+  const int comp = static_cast<int>((snap >> 2) & 0x3u);
+  const int fr   = static_cast<int>( snap        & 0x3u);
+  if (!slots_[pend].fence ||
+      slots_[pend].fence->GetCompletedValue() < slots_[pend].fence_value) {
+    // Previous frame is still in flight on the GPU (e.g., heavy shaders like
+    // Anime4K). Leave |present_texture_| untouched so Flutter is never stalled.
+    return false;
+  }
+
+  // |pend| is the most recently submitted frame on |context4_|, and D3D11
+  // immediate-context commands execute in FIFO order. Its completed fence
+  // guarantees all prior GPU work on |context4_| has drained, so this
+  // intra-device CopyResource() + Flush() never queues behind heavy shaders
+  // from the next frame.
+  if (context4_ && present_texture_ && slots_[pend].texture) {
+    context4_->CopyResource(present_texture_.Get(),
+                            slots_[pend].texture.Get());
+    context4_->Flush();
+  }
+
+  // Combined promotion CAS on mailbox_state_:
+  //   (has_pending=1, pending=P, completed=C, free=F)
+  //   → (has_pending=0, extra=C, completed=P, free=F)
+  const uint32_t snap_desired =
+      (static_cast<uint32_t>(comp) << 4) |
+      (static_cast<uint32_t>(pend) << 2) |
+      static_cast<uint32_t>(fr);
+  return mailbox_state_.compare_exchange_strong(
+      snap, snap_desired,
+      std::memory_order_acq_rel,
+      std::memory_order_relaxed);
+}
+
 void MailboxSwapChain::ProducerCommit() {
   auto& ws = slots_[write_slot_];
   context4_->Signal(ws.fence.Get(), ++ws.fence_value);
-
-  // This runs one full render-cycle after the *previous* Signal was enqueued.
-  // By then the D3D11 runtime has had ample opportunity to submit the prior
-  // command buffer to the GPU, so GetCompletedValue() is far more likely to
-  // have advanced than it would be inside ConsumerAcquire (which can be
-  // called microseconds after the Signal).  The check is non-blocking: if
-  // the fence isn't done yet, we simply leave latest_completed_slot_ as-is
-  // and try again next frame.
-  //
-  // On success we do a combined promotion CAS on mailbox_state_:
-  //   (has_pending=1, pending=P, completed=C, free=F)
-  //   → (has_pending=0, extra=C, completed=P, free=F)
-  // then store latest_completed_slot_ = P with release ordering so that
-  // ConsumerAcquire's acquire load cannot observe P before mailbox_state_
-  // reflects P in the 'completed' role (i.e., protected from the producer).
-  {
-    uint32_t snap = mailbox_state_.load(std::memory_order_acquire);
-    if (snap & (1u << 6)) {  // has_pending
-      const int pend = static_cast<int>((snap >> 4) & 0x3u);
-      const int comp = static_cast<int>((snap >> 2) & 0x3u);
-      const int fr   = static_cast<int>( snap        & 0x3u);
-      if (slots_[pend].fence->GetCompletedValue() >=
-          slots_[pend].fence_value) {
-        const uint32_t snap_desired =
-            (static_cast<uint32_t>(comp) << 4) |
-            (static_cast<uint32_t>(pend) << 2) |
-            static_cast<uint32_t>(fr);
-        if (mailbox_state_.compare_exchange_strong(
-                snap, snap_desired,
-                std::memory_order_acq_rel,
-                std::memory_order_relaxed)) {
-          latest_completed_slot_.store(pend, std::memory_order_release);
-        }
-        // CAS failure means no concurrent writer exists (ProducerCommit is
-        // called from a single producer thread); the only way it can fail is
-        // if mailbox_state_ was already has_pending=0, which means nothing
-        // to promote.  Either way, leave latest_completed_slot_ untouched.
-      }
-    }
-  }
 
   // Desired state:
   //   has_pending = 1
@@ -120,12 +120,7 @@ void MailboxSwapChain::ProducerCommit() {
 }
 
 HANDLE MailboxSwapChain::ConsumerAcquire() {
-  // Always return the most recently fence-confirmed frame.
-  // Advancement is handled exclusively by ProducerCommit (called one full
-  // render-cycle after each Signal, where fence completion is far more
-  // likely).
-  return slots_[latest_completed_slot_.load(std::memory_order_acquire)]
-      .shared_handle;
+  return present_shared_handle_.load(std::memory_order_acquire);
 }
 
 HRESULT MailboxSwapChain::Resize(int32_t width, int32_t height) {
@@ -133,7 +128,6 @@ HRESULT MailboxSwapChain::Resize(int32_t width, int32_t height) {
   width_ = (width > 0) ? width : 1;
   height_ = (height > 0) ? height : 1;
   mailbox_state_.store(57u, std::memory_order_relaxed);
-  latest_completed_slot_.store(2, std::memory_order_relaxed);
   write_slot_ = 0;
   return AllocateSlots();
 }
@@ -161,7 +155,7 @@ HRESULT MailboxSwapChain::AllocateSlots() {
   desc.Usage = D3D11_USAGE_DEFAULT;
   desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
   desc.CPUAccessFlags = 0;
-  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+  desc.MiscFlags = 0;
 
   for (int i = 0; i < 4; ++i) {
     HRESULT hr = device_->CreateTexture2D(&desc, nullptr, &slots_[i].texture);
@@ -169,23 +163,7 @@ HRESULT MailboxSwapChain::AllocateSlots() {
       std::cout << "media_kit: MailboxSwapChain: CreateTexture2D slot " << i
                 << " failed (hr=0x" << std::hex << hr << std::dec << ")"
                 << std::endl;
-      return hr;
-    }
-
-    Microsoft::WRL::ComPtr<IDXGIResource> resource;
-    hr = slots_[i].texture.As(&resource);
-    if (FAILED(hr)) {
-      std::cout << "media_kit: MailboxSwapChain: As<IDXGIResource> slot " << i
-                << " failed (hr=0x" << std::hex << hr << std::dec << ")"
-                << std::endl;
-      return hr;
-    }
-
-    hr = resource->GetSharedHandle(&slots_[i].shared_handle);
-    if (FAILED(hr)) {
-      std::cout << "media_kit: MailboxSwapChain: GetSharedHandle slot " << i
-                << " failed (hr=0x" << std::hex << hr << std::dec << ")"
-                << std::endl;
+      ReleaseSlots();
       return hr;
     }
 
@@ -196,18 +174,52 @@ HRESULT MailboxSwapChain::AllocateSlots() {
       std::cout << "media_kit: MailboxSwapChain: CreateFence slot " << i
                 << " failed (hr=0x" << std::hex << hr << std::dec << ")"
                 << std::endl;
+      ReleaseSlots();
       return hr;
     }
     slots_[i].fence_value = 0;
   }
 
+  D3D11_TEXTURE2D_DESC present_desc = desc;
+  present_desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+
+  HRESULT hr =
+      device_->CreateTexture2D(&present_desc, nullptr, &present_texture_);
+  if (FAILED(hr)) {
+    std::cout << "media_kit: MailboxSwapChain: CreateTexture2D present slot "
+                 "failed (hr=0x"
+              << std::hex << hr << std::dec << ")" << std::endl;
+    ReleaseSlots();
+    return hr;
+  }
+
+  Microsoft::WRL::ComPtr<IDXGIResource> resource;
+  hr = present_texture_.As(&resource);
+  if (FAILED(hr)) {
+    std::cout << "media_kit: MailboxSwapChain: As<IDXGIResource> failed (hr=0x"
+              << std::hex << hr << std::dec << ")" << std::endl;
+    ReleaseSlots();
+    return hr;
+  }
+
+  HANDLE shared_handle = nullptr;
+  hr = resource->GetSharedHandle(&shared_handle);
+  if (FAILED(hr)) {
+    std::cout << "media_kit: MailboxSwapChain: GetSharedHandle failed (hr=0x"
+              << std::hex << hr << std::dec << ")" << std::endl;
+    ReleaseSlots();
+    return hr;
+  }
+
+  present_shared_handle_.store(shared_handle, std::memory_order_release);
   return S_OK;
 }
 
 void MailboxSwapChain::ReleaseSlots() {
+  present_shared_handle_.store(nullptr, std::memory_order_release);
+  present_texture_.Reset();
   for (auto& slot : slots_) {
     slot.texture.Reset();
-    slot.shared_handle = nullptr;
     slot.fence.Reset();
     slot.fence_value = 0;
   }

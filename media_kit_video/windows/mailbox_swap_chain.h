@@ -19,19 +19,32 @@
 #include <cstdint>
 #include <memory>
 
-// Lock-free 4-slot mailbox of render targets with a last-completed-frame
-// cache.  The producer hands ProducerTexture() to libmpv as the D3D11 render
-// target of each frame; the consumer reads the newest GPU-complete slot.
+// Lock-free 4-slot mailbox of private render targets backed by a single
+// persistent DXGI shared presentation texture.
 //
-// Four BGRA8 textures are kept, each with a DXGI shared HANDLE.
+// The producer hands ProducerTexture() to libmpv as the D3D11 render target of
+// each frame. Four private (non-shared) BGRA8 textures track in-flight GPU work
+// with per-slot ID3D11Fences so heavy shaders (e.g., Anime4K) never block
+// Flutter's render thread.
+//
+// Flutter's Windows ExternalTextureD3d caches its ANGLE EGLSurface against a
+// single |last_surface_handle_|. Rotating different DXGI shared handles across
+// frames causes handle != last_surface_handle_ on every frame, forcing Flutter
+// to destroy and recreate the EGLSurface (OpenSharedResource + eglBindTexImage)
+// 24-60 times per second. To avoid that churn while preserving the non-blocking
+// fence design, ProducerPromoteCompleted() runs BEFORE the next
+// mpv_render_context_render() call: if the previous pending frame's fence is
+// already GPU-complete (so the immediate-context GPU queue is drained), it
+// copies that completed slot into the single persistent |present_texture_| and
+// flushes. Otherwise it skips non-blockingly without touching |present_texture_|.
+//
 // mailbox_state_ is a single atomic<uint32_t>:
 //   bits [1:0] = free_slot         (0-3): producer takes this for the next frame
-//   bits [3:2] = completed_slot    (0-3): most recent fence-confirmed frame;
-//                                          safe Consumer fallback at any time
+//   bits [3:2] = completed_slot    (0-3): most recent fence-confirmed frame
 //   bits [5:4] = pending_or_extra  (0-3): has_pending=1 → latest submitted frame
 //                                          (fence may still be in-flight);
 //                                          has_pending=0 → second free slot
-//   bit  [6]   = has_pending            : 1 = a new frame is waiting to be consumed
+//   bit  [6]   = has_pending            : 1 = a new frame is waiting to promote
 //
 // 4-slot invariant (all roles are always distinct):
 //   has_pending=1: write_slot_(private) | free | pending | completed  = 4 slots
@@ -56,29 +69,31 @@ class MailboxSwapChain final {
     return slots_[write_slot_].texture.Get();
   }
 
+  // Called from the producer thread BEFORE mpv_render_context_render submits
+  // the next frame. Non-blockingly polls the previous pending frame's fence; if
+  // already GPU-complete, copies it into |present_texture_| + Flush() while the
+  // immediate-context queue is empty and promotes it to completed. Returns true
+  // if |present_texture_| was updated.
+  bool ProducerPromoteCompleted();
+
   // Called from the producer thread after mpv_render_context_render returns.
-  // In addition to publishing write_slot_ as the new pending frame, it
-  // non-blockingly polls the *previous* pending frame's fence and, if the GPU
-  // has already completed it, promotes it to completed and updates
-  // latest_completed_slot_ (release store).  This is the sole site that
-  // advances latest_completed_slot_; ConsumerAcquire never touches the fence.
+  // Signals the current write_slot_ fence and publishes write_slot_ as the new
+  // pending frame.
   void ProducerCommit();
 
   // Called from the consumer thread (Flutter GpuSurfaceTexture callback).
-  // Returns the DXGI shared HANDLE of the most recent fence-confirmed frame.
-  // Implementation is a single acquire load of latest_completed_slot_ —
-  // no CAS, no fence poll, no flush, no stall, no KeyedMutex.
+  // Returns the persistent DXGI shared HANDLE of |present_texture_| via a
+  // single atomic acquire load — no CAS, no fence poll, no flush, no stall.
   HANDLE ConsumerAcquire();
 
-  // Recreates all texture slots at the new dimensions.
+  // Recreates all texture slots and |present_texture_| at the new dimensions.
   // Must only be called from the producer thread with no active consumer.
   HRESULT Resize(int32_t width, int32_t height);
 
-  // Returns the latest GPU-confirmed HANDLE without advancing mailbox state.
+  // Returns the persistent DXGI shared HANDLE without advancing mailbox state.
   // Safe to call before the consumer thread starts.
   HANDLE ReadHandleSnapshot() const {
-    return slots_[latest_completed_slot_.load(std::memory_order_acquire)]
-        .shared_handle;
+    return present_shared_handle_.load(std::memory_order_acquire);
   }
 
   int32_t width() const { return width_; }
@@ -95,7 +110,6 @@ class MailboxSwapChain final {
 
   struct TextureSlot {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
-    HANDLE shared_handle = nullptr;
     Microsoft::WRL::ComPtr<ID3D11Fence> fence;
     uint64_t fence_value = 0;
   };
@@ -108,16 +122,14 @@ class MailboxSwapChain final {
 
   TextureSlot slots_[4];
 
+  // Single persistent DXGI shared texture exported to Flutter for the lifetime
+  // of the current (width_, height_).
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> present_texture_;
+  std::atomic<HANDLE> present_shared_handle_{nullptr};
+
   // Lock-free mailbox state — see bit-field comment at top of class.
   // Initial value 57u = 0b0_11_10_01.
   std::atomic<uint32_t> mailbox_state_{57u};
-
-  // Cache of the most recently fence-confirmed completed slot.
-  // ConsumerAcquire reads this directly (one atomic load, no CAS, no fence
-  // poll).  Updated by ProducerCommit after a successful non-blocking
-  // pending→completed promotion.  Initialised to 2, which matches the
-  // 'completed' field in mailbox_state_'s initial value 57u.
-  std::atomic<int> latest_completed_slot_{2};
 
   int write_slot_ = 0;  // producer-private
 };
