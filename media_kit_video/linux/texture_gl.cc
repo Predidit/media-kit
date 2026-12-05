@@ -156,7 +156,6 @@ static void texture_gl_dispose(GObject* object) {
   if (video_output != NULL && gl_thread != NULL) {
     gl_thread->PostAndWait([self, video_output]() {
       EGLDisplay egl_display = video_output_get_egl_display(video_output);
-      EGLContext egl_context = video_output_get_egl_context(video_output);
 
       for (int i = 0; i < NUM_BUFFERS; i++) {
         RenderBuffer* buf = &self->buffers[i];
@@ -174,9 +173,7 @@ static void texture_gl_dispose(GObject* object) {
       }
 
       // mpv-side GL objects live in the isolated context.
-      if (egl_context != EGL_NO_CONTEXT) {
-        eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_context);
-
+      if (video_output_make_current(video_output)) {
         for (int i = 0; i < NUM_BUFFERS; i++) {
           RenderBuffer* buf = &self->buffers[i];
 
@@ -231,7 +228,7 @@ void texture_gl_check_and_resize(TextureGL* self, gint64 required_width, gint64 
   EGLDisplay egl_display = video_output_get_egl_display(video_output);
   EGLContext egl_context = video_output_get_egl_context(video_output);
 
-  eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_context);
+  video_output_make_current(video_output);
 
   // Keep the consumer off the buffers while they are being recreated.
   self->resizing.store(TRUE, std::memory_order_release);
@@ -309,7 +306,6 @@ void texture_gl_check_and_resize(TextureGL* self, gint64 required_width, gint64 
 gboolean texture_gl_render(TextureGL* self) {
   VideoOutput* video_output = self->video_output;
   EGLDisplay egl_display = video_output_get_egl_display(video_output);
-  EGLContext egl_context = video_output_get_egl_context(video_output);
   mpv_render_context* render_context = video_output_get_render_context(video_output);
 
   if (!render_context || !self->buffers_initialized) {
@@ -328,7 +324,7 @@ gboolean texture_gl_render(TextureGL* self) {
     eglDestroySyncKHR(egl_display, old_sync);
   }
 
-  eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, egl_context);
+  video_output_make_current(video_output);
 
   glBindFramebuffer(GL_FRAMEBUFFER, back_buf->fbo);
   mpv_opengl_fbo fbo{(gint32)back_buf->fbo, (gint32)self->current_width,

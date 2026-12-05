@@ -69,6 +69,11 @@ EGLDisplay video_output_get_egl_display(VideoOutput* self);
 
 EGLContext video_output_get_egl_context(VideoOutput* self);
 
+// Makes mpv's isolated context current on the dedicated GL thread, binding
+// its EGL client API (desktop OpenGL or GLES) first: eglGetCurrentContext (used
+// by mpv and libplacebo) and EGL fences resolve the context through it.
+gboolean video_output_make_current(VideoOutput* self);
+
 GLRenderThread* video_output_get_gl_render_thread(VideoOutput* self);
 
 guint8* video_output_get_pixel_buffer(VideoOutput* self);

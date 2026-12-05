@@ -13,6 +13,7 @@
 #include "../common/video_dimensions.h"
 
 #include <epoxy/egl.h>
+#include <epoxy/gl.h>
 #include <gdk/gdkwayland.h>
 #include <gdk/gdkx.h>
 
@@ -20,8 +21,7 @@ struct _VideoOutput {
   GObject parent_instance;
   TextureGL* texture_gl;
   EGLDisplay egl_display; /* Same EGLDisplay the Flutter engine renders on. */
-  EGLConfig egl_config;
-  EGLint egl_client_version; /* GLES major version of |egl_config|. */
+  EGLenum egl_api; /* Client API of |egl_context|: EGL_OPENGL(_ES)_API. */
   EGLContext egl_context; /* Isolated (non-shared) context for mpv. */
   guint8* pixel_buffer;
   TextureSW* texture_sw;
@@ -58,9 +58,7 @@ static void video_output_dispose(GObject* object) {
     if (self->render_context != NULL || self->egl_context != EGL_NO_CONTEXT) {
       self->gl_render_thread->PostAndWait([self]() {
         if (self->render_context != NULL) {
-          if (self->egl_context != EGL_NO_CONTEXT) {
-            eglMakeCurrent(self->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, self->egl_context);
-          }
+          video_output_make_current(self);
           mpv_render_context_free(self->render_context);
           self->render_context = NULL;
         }
@@ -96,8 +94,7 @@ static void video_output_class_init(VideoOutputClass* klass) {
 static void video_output_init(VideoOutput* self) {
   self->texture_gl = NULL;
   self->egl_display = EGL_NO_DISPLAY;
-  self->egl_config = NULL;
-  self->egl_client_version = 0;
+  self->egl_api = EGL_OPENGL_ES_API;
   self->egl_context = EGL_NO_CONTEXT;
   self->texture_sw = NULL;
   self->pixel_buffer = NULL;
@@ -132,33 +129,99 @@ static gboolean video_output_choose_egl_config(EGLDisplay egl_display,
          num_configs > 0;
 }
 
-// mpv's default gpu-next renderer (libplacebo) needs GLSL ES 3.00, i.e. a
-// GLES 3.0 context; on GLES 2.0 mpv falls back to its legacy gpu renderer.
-// Prefer a GLES 3 config, which requires EGL 1.5 or EGL_KHR_create_context.
-static gboolean video_output_choose_egl_config_for_mpv(EGLDisplay egl_display,
-                                                       EGLConfig* config,
-                                                       EGLint* client_version) {
-  if ((epoxy_egl_version(egl_display) >= 15 ||
-       epoxy_has_egl_extension(egl_display, "EGL_KHR_create_context")) &&
-      video_output_choose_egl_config(egl_display, EGL_OPENGL_ES3_BIT_KHR, config)) {
-    *client_version = 3;
-    return TRUE;
+// Creates mpv's isolated (non-shared) context on the calling thread, which
+// must be the dedicated GL thread: eglBindAPI is per-thread state. Frames
+// reach Flutter as EGLImages on the same display, which do not depend on the
+// client API, so this context need not match the engine's GLES one.
+//
+// Preference order:
+// 1. Desktop OpenGL core profile. libplacebo (gpu-next) enables compute
+//    shaders and storage images only on desktop GL 4.3+ with GLSL 4.20+,
+//    never on GLES; there, user shaders with a COMPUTE directive fail with
+//    "Failed dispatching COMPUTE shader". Versions are tried from the newest
+//    since some drivers return exactly the version requested.
+// 2. GLES 3: gpu-next without compute shaders (needs GLSL ES 3.00).
+// 3. GLES 2: mpv falls back to its legacy gpu renderer.
+// Core profiles and GLES 3 need EGL 1.5 or EGL_KHR_create_context.
+static EGLContext video_output_create_egl_context(EGLDisplay egl_display,
+                                                  EGLenum* api) {
+  const gboolean create_context =
+      epoxy_egl_version(egl_display) >= 15 ||
+      epoxy_has_egl_extension(egl_display, "EGL_KHR_create_context");
+  EGLConfig config = NULL;
+
+  if (create_context &&
+      video_output_choose_egl_config(egl_display, EGL_OPENGL_BIT, &config) &&
+      eglBindAPI(EGL_OPENGL_API)) {
+    static const EGLint versions[][2] = {
+        {4, 6}, {4, 5}, {4, 4}, {4, 3}, {4, 2}, {4, 1}, {4, 0}, {3, 3}, {3, 2},
+    };
+    for (const auto& version : versions) {
+      const EGLint context_attribs[] = {
+          EGL_CONTEXT_MAJOR_VERSION_KHR, version[0],
+          EGL_CONTEXT_MINOR_VERSION_KHR, version[1],
+          EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR,
+          EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT_KHR,
+          EGL_NONE,
+      };
+      EGLContext context =
+          eglCreateContext(egl_display, config, EGL_NO_CONTEXT, context_attribs);
+      if (context != EGL_NO_CONTEXT) {
+        *api = EGL_OPENGL_API;
+        return context;
+      }
+    }
+    g_printerr("media_kit: VideoOutput: Failed to create OpenGL core context. Error: 0x%x\n",
+               eglGetError());
   }
-  if (video_output_choose_egl_config(egl_display, EGL_OPENGL_ES2_BIT, config)) {
-    *client_version = 2;
-    return TRUE;
+
+  if (!eglBindAPI(EGL_OPENGL_ES_API)) {
+    return EGL_NO_CONTEXT;
   }
-  return FALSE;
+  *api = EGL_OPENGL_ES_API;
+
+  static const struct {
+    EGLint version;
+    EGLint renderable_type;
+  } gles_candidates[] = {
+      {3, EGL_OPENGL_ES3_BIT_KHR},
+      {2, EGL_OPENGL_ES2_BIT},
+  };
+  for (const auto& gles : gles_candidates) {
+    if ((gles.version > 2 && !create_context) ||
+        !video_output_choose_egl_config(egl_display, gles.renderable_type, &config)) {
+      continue;
+    }
+    const EGLint context_attribs[] = {
+        EGL_CONTEXT_CLIENT_VERSION, gles.version,
+        EGL_NONE,
+    };
+    EGLContext context =
+        eglCreateContext(egl_display, config, EGL_NO_CONTEXT, context_attribs);
+    if (context != EGL_NO_CONTEXT) {
+      return context;
+    }
+    g_printerr("media_kit: VideoOutput: Failed to create GLES%d context. Error: 0x%x\n",
+               gles.version, eglGetError());
+  }
+  return EGL_NO_CONTEXT;
 }
 
-static EGLContext video_output_create_egl_context(EGLDisplay egl_display,
-                                                  EGLConfig config,
-                                                  EGLint client_version) {
-  const EGLint context_attribs[] = {
-      EGL_CONTEXT_CLIENT_VERSION, client_version,
-      EGL_NONE,
-  };
-  return eglCreateContext(egl_display, config, EGL_NO_CONTEXT, context_attribs);
+// Warns about gpu-next features the current context cannot provide.
+static void video_output_warn_egl_context_limits() {
+  const int gl_version = epoxy_gl_version();
+  if (!epoxy_is_desktop_gl()) {
+    if (gl_version < 30) {
+      g_printerr("media_kit: VideoOutput: GLES3 unavailable; mpv falls back from "
+                 "the gpu-next to the gpu renderer.\n");
+    }
+    g_printerr("media_kit: VideoOutput: Desktop OpenGL unavailable; gpu-next cannot "
+               "run COMPUTE user shaders on GLES.\n");
+  } else if (gl_version < 43) {
+    g_printerr("media_kit: VideoOutput: OpenGL %d.%d < 4.3; gpu-next cannot run "
+               "COMPUTE user shaders.\n",
+               gl_version / 10, gl_version % 10);
+  }
 }
 
 VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
@@ -205,29 +268,21 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
     // (legacy GLX embedders are unsupported); fall through to S/W rendering.
     if (egl_display != EGL_NO_DISPLAY &&
         eglQueryString(egl_display, EGL_VERSION) != NULL) {
-      if (video_output_choose_egl_config_for_mpv(egl_display, &self->egl_config,
-                                                 &self->egl_client_version)) {
-        self->egl_display = egl_display;
-        g_print("media_kit: VideoOutput: Got engine EGL display (%p) with GLES%d config.\n",
-                egl_display, self->egl_client_version);
-      } else {
-        g_printerr("media_kit: VideoOutput: Failed to choose EGL config.\n");
-        self->egl_config = NULL;
-      }
+      self->egl_display = egl_display;
+      g_print("media_kit: VideoOutput: Got engine EGL display (%p).\n", egl_display);
     } else {
       g_printerr(
           "media_kit: VideoOutput: H/W rendering requires the EGL-based "
           "Flutter embedder.\n");
     }
 
-    if (self->egl_display != EGL_NO_DISPLAY && self->egl_config != NULL) {
+    if (self->egl_display != EGL_NO_DISPLAY) {
       self->texture_gl = texture_gl_new(self);
       if (!fl_texture_registrar_register_texture(
               texture_registrar, FL_TEXTURE(self->texture_gl))) {
         g_printerr("media_kit: VideoOutput: Failed to register texture.\n");
         g_object_unref(self->texture_gl);
         self->texture_gl = NULL;
-        self->egl_config = NULL;
       }
     }
   }
@@ -238,35 +293,17 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
     // Causes frame drops with `pulse` audio output. (SlotSun/dart_simple_live#42)
     // mpv_set_option_string(self->handle, "video-timing-offset", "0");
     
-    if (self->texture_gl != NULL &&
-        self->egl_display != EGL_NO_DISPLAY &&
-        self->egl_config != NULL) {
-      eglBindAPI(EGL_OPENGL_ES_API);
-
-      // Isolated (non-shared) GLES context; frames are shared with Flutter
-      // via EGLImage on the same display, not via context share lists.
-      self->egl_context = video_output_create_egl_context(
-          self->egl_display, self->egl_config, self->egl_client_version);
-      if (self->egl_context == EGL_NO_CONTEXT && self->egl_client_version > 2) {
-        g_printerr("media_kit: VideoOutput: Failed to create GLES3 context. Error: 0x%x\n",
-                   eglGetError());
-        EGLConfig gles2_config = NULL;
-        if (video_output_choose_egl_config(self->egl_display, EGL_OPENGL_ES2_BIT,
-                                           &gles2_config)) {
-          self->egl_config = gles2_config;
-          self->egl_client_version = 2;
-          self->egl_context = video_output_create_egl_context(
-              self->egl_display, self->egl_config, self->egl_client_version);
-        }
-      }
-      if (self->egl_context != EGL_NO_CONTEXT && self->egl_client_version < 3) {
-        g_printerr("media_kit: VideoOutput: GLES3 unavailable; mpv falls back from "
-                   "the gpu-next to the gpu renderer.\n");
-      }
+    if (self->texture_gl != NULL && self->egl_display != EGL_NO_DISPLAY) {
+      // Isolated (non-shared) context; frames are shared with Flutter via
+      // EGLImage on the same display, not via context share lists.
+      self->egl_context =
+          video_output_create_egl_context(self->egl_display, &self->egl_api);
 
       if (self->egl_context != EGL_NO_CONTEXT) {
         // Surfaceless: mpv only ever renders into FBOs.
-        if (eglMakeCurrent(self->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, self->egl_context)) {
+        if (video_output_make_current(self)) {
+          video_output_warn_egl_context_limits();
+
           mpv_opengl_init_params gl_init_params{
               [](auto, auto name) {
                 return (void*)eglGetProcAddress(name);
@@ -306,8 +343,8 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                 },
                 self);
             hardware_acceleration_supported = TRUE;
-            g_print("media_kit: VideoOutput: H/W rendering with isolated GLES%d context in dedicated thread.\n",
-                    self->egl_client_version);
+            g_print("media_kit: VideoOutput: H/W rendering with isolated EGL context (%s) in dedicated thread.\n",
+                    (const char*)glGetString(GL_VERSION));
           } else {
             g_printerr("media_kit: VideoOutput: Failed to create mpv_render_context.\n");
             eglDestroyContext(self->egl_display, self->egl_context);
@@ -319,7 +356,7 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
           self->egl_context = EGL_NO_CONTEXT;
         }
       } else {
-        g_printerr("media_kit: VideoOutput: Failed to create isolated EGL context. Error: 0x%x\n", eglGetError());
+        g_printerr("media_kit: VideoOutput: Failed to create isolated EGL context.\n");
       }
     }
   });
@@ -434,6 +471,15 @@ EGLDisplay video_output_get_egl_display(VideoOutput* self) {
 
 EGLContext video_output_get_egl_context(VideoOutput* self) {
   return self->egl_context;
+}
+
+gboolean video_output_make_current(VideoOutput* self) {
+  if (self->egl_context == EGL_NO_CONTEXT) {
+    return FALSE;
+  }
+  eglBindAPI(self->egl_api);
+  return eglMakeCurrent(self->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                        self->egl_context);
 }
 
 GLRenderThread* video_output_get_gl_render_thread(VideoOutput* self) {
