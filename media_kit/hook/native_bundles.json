@@ -2,81 +2,81 @@
   "schema": 1,
   "bundles": {
     "android_arm64": {
-      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.1/default-arm64-v8a.jar",
-      "sha256": "3bbceecd7616d5730e19865342a020834f00bdf77c25900e97c91a6e3e8141f8",
+      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.2/default-arm64-v8a.jar",
+      "sha256": "3daf92f3c678f992f9ab27977135a6e76c5a2567656ebe5c3363df1c713992d7",
       "format": "zip",
       "root": "lib/arm64-v8a",
       "library": "libmpv.so"
     },
     "android_arm": {
-      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.1/default-armeabi-v7a.jar",
-      "sha256": "96c37141ef20d1c73da01887f8ad6244aa7fccb44e805457d3eb15d2d71fde20",
+      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.2/default-armeabi-v7a.jar",
+      "sha256": "cb1030dd5ddcbe6beb5cd0c922a44797fdf2121282b11a12922a7fe0f65e4ff2",
       "format": "zip",
       "root": "lib/armeabi-v7a",
       "library": "libmpv.so"
     },
     "android_x64": {
-      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.1/default-x86_64.jar",
-      "sha256": "f01e9f1890091f4dd856cd37247e442d151b7815a86306581a1e9317ec566136",
+      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.2/default-x86_64.jar",
+      "sha256": "2504eb12c2c5674cec0b7df9ad36739967593f830cd218b9c8dc70cfdef7dcb1",
       "format": "zip",
       "root": "lib/x86_64",
       "library": "libmpv.so"
     },
     "android_ia32": {
-      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.1/default-x86.jar",
-      "sha256": "29919fb6d0e4cd3855ef4c951f1d1e7784889e8715bad3007e718f18b425d4bd",
+      "url": "https://github.com/Predidit/libmpv-android-video-build/releases/download/v1.3.2/default-x86.jar",
+      "sha256": "90b7a3315be20ab7963f7083d61c5ba9700a366b3bc51b5c65ffc48f96aa1f6d",
       "format": "zip",
       "root": "lib/x86",
       "library": "libmpv.so"
     },
     "windows_arm64": {
-      "url": "https://github.com/Predidit/libmpv-win32-video-cmake/releases/download/202611230430/mpv-dev-aarch64-20261123-git-1eb941f.zip",
-      "sha256": "0a9067375c6517b93549fa421a4ab16b301a93b4d91e653117e8b053e1490d83",
+      "url": "https://github.com/Predidit/libmpv-win32-video-cmake/releases/download/202612130251/mpv-dev-aarch64-20261213-git-1eb941f.zip",
+      "sha256": "6afabf5bc953583401152f6996f4a42e9c731fcd4eb652c013cbf6521db010ca",
       "format": "zip",
       "library": "libmpv-2.dll"
     },
     "windows_x64": {
-      "url": "https://github.com/Predidit/libmpv-win32-video-cmake/releases/download/202611230430/mpv-dev-x86_64-20261123-git-1eb941f.7z",
-      "sha256": "bb6ce9e53c083002fad640011632aef96167cb1d4fffcfe4ed79acbc153bb497",
+      "url": "https://github.com/Predidit/libmpv-win32-video-cmake/releases/download/202612130251/mpv-dev-x86_64-20261213-git-1eb941f.7z",
+      "sha256": "d45ed98f2d4083c3b62200df49d8704e4818024ecd033ea2d284b395c35524f6",
       "format": "7z",
       "library": "libmpv-2.dll"
     },
     "linux_x64": {
-      "url": "https://github.com/Predidit/libmpv-linux-build/releases/download/20261122/libmpv_x86_64.zip",
-      "sha256": "717d510a480baec2e939b6fc619d348a419e51e9b13b55643cff2e833bf367f3",
+      "url": "https://github.com/Predidit/libmpv-linux-build/releases/download/20261213/libmpv_x86_64.zip",
+      "sha256": "c55ea5284fe35ed71de5126a6d5841bea580513ac750159d2f97e162ab05fd18",
       "format": "zip",
       "library": "libmpv.so.2"
     },
     "linux_arm64": {
-      "url": "https://github.com/Predidit/libmpv-linux-build/releases/download/20261122/libmpv_aarch64.zip",
-      "sha256": "1a27b466ecef0224a6704fa00f1d097b9b7d1fcceb4498dbd40d31c71dcfacb6",
+      "url": "https://github.com/Predidit/libmpv-linux-build/releases/download/20261213/libmpv_aarch64.zip",
+      "sha256": "294ca7c055268df7860acdf83f0d31c63bce56a79ac037cc8be2a8d7e9e9a86f",
       "format": "zip",
       "library": "libmpv.so.2"
     },
     "ios_arm64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.8/libmpv-xcframeworks_0.6.8_ios-universal-video-default.tar.gz",
-      "sha256": "d428641cc6c100de8234eae04e229966e46949eb73fcabd526a008a02e9bf968",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_ios-universal-video-default.tar.gz",
+      "sha256": "b34405ad7e0cd86c54110a71bd17deff9c0b86111b7558042c47cd33d269a0e4",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
     },
     "ios_x64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.8/libmpv-xcframeworks_0.6.8_ios-universal-video-default.tar.gz",
-      "sha256": "d428641cc6c100de8234eae04e229966e46949eb73fcabd526a008a02e9bf968",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_ios-universal-video-default.tar.gz",
+      "sha256": "b34405ad7e0cd86c54110a71bd17deff9c0b86111b7558042c47cd33d269a0e4",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
     },
     "macos_arm64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.8/libmpv-xcframeworks_0.6.8_macos-universal-video-default.tar.gz",
-      "sha256": "c396976a267eaaa64bc603f3cc1a2ee02d27c7d5d57935d2458f364afdf0f3cb",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_macos-universal-video-default.tar.gz",
+      "sha256": "7060b583ea39498a2cd266377e41c7b098e0c733d3f9fe67e099d789a7db3e35",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
     },
     "macos_x64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.8/libmpv-xcframeworks_0.6.8_macos-universal-video-default.tar.gz",
-      "sha256": "c396976a267eaaa64bc603f3cc1a2ee02d27c7d5d57935d2458f364afdf0f3cb",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_macos-universal-video-default.tar.gz",
+      "sha256": "7060b583ea39498a2cd266377e41c7b098e0c733d3f9fe67e099d789a7db3e35",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
