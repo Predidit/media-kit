@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: "true"
+      - name: Install unzip
+        run: choco install unzip -y
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
@@ -75,6 +77,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libva-drm2 libva-x11-2 libva-wayland2 libvdpau1 libpulse0 libxss1 libxv1 libegl1 libgbm1 libwayland-egl1
+      - name: Install unzip
+        if: runner.os == 'Windows'
+        run: choco install unzip -y
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -107,6 +112,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libepoxy-dev xvfb libgl1-mesa-dri libva-drm2 libva-x11-2 libva-wayland2 libvdpau1 libpulse0 libxss1 libxv1 libegl1 libgbm1 libwayland-egl1
+      - name: Install unzip
+        if: runner.os == 'Windows'
+        run: choco install unzip -y
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -152,6 +160,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: "true"
+      - name: Install unzip
+        run: choco install unzip -y
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
