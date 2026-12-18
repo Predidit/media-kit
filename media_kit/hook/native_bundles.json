@@ -54,29 +54,29 @@
       "library": "libmpv.so.2"
     },
     "ios_arm64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_ios-universal-video-default.tar.gz",
-      "sha256": "b34405ad7e0cd86c54110a71bd17deff9c0b86111b7558042c47cd33d269a0e4",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.7.0/libmpv-xcframeworks_0.7.0_ios-universal-video-default.tar.gz",
+      "sha256": "4788eba1c30866e7756d6f3470231c6082585214bcff738322d82cdf3d9a7473",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
     },
     "ios_x64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_ios-universal-video-default.tar.gz",
-      "sha256": "b34405ad7e0cd86c54110a71bd17deff9c0b86111b7558042c47cd33d269a0e4",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.7.0/libmpv-xcframeworks_0.7.0_ios-universal-video-default.tar.gz",
+      "sha256": "4788eba1c30866e7756d6f3470231c6082585214bcff738322d82cdf3d9a7473",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
     },
     "macos_arm64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_macos-universal-video-default.tar.gz",
-      "sha256": "7060b583ea39498a2cd266377e41c7b098e0c733d3f9fe67e099d789a7db3e35",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.7.0/libmpv-xcframeworks_0.7.0_macos-universal-video-default.tar.gz",
+      "sha256": "9578ace92a2d6e79198dccd9e012c18e66b009211c2e5b0f24e84dd6d9b7bca7",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
     },
     "macos_x64": {
-      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.6.9/libmpv-xcframeworks_0.6.9_macos-universal-video-default.tar.gz",
-      "sha256": "7060b583ea39498a2cd266377e41c7b098e0c733d3f9fe67e099d789a7db3e35",
+      "url": "https://github.com/Predidit/libmpv-darwin-build/releases/download/0.7.0/libmpv-xcframeworks_0.7.0_macos-universal-video-default.tar.gz",
+      "sha256": "9578ace92a2d6e79198dccd9e012c18e66b009211c2e5b0f24e84dd6d9b7bca7",
       "format": "tar.gz",
       "library": "Mpv",
       "xcframework": true
