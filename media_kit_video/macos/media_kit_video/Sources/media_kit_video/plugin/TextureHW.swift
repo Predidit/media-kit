@@ -1,3 +1,4 @@
+import Darwin
 import FlutterMacOS
 import OpenGL.GL
 import OpenGL.GL3
@@ -207,23 +208,34 @@ public class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
     textureContexts.pushAsReady(textureContext!)
   }
 
+  /// The OpenGL framework is linked into the app (see the imports above), so its
+  /// entry points can be resolved directly.
+  ///
+  /// Going through `CFBundleGetBundleWithIdentifier("com.apple.opengl")` instead
+  /// crashes on macOS 26 and later: CoreFoundation walks every loaded image to
+  /// derive its framework URL, and dereferences a NULL CFString as soon as one
+  /// image has no resolvable bundle path. That took the whole app down inside
+  /// `mpv_render_context_create` while the render context was being created.
+  private static let openGLHandle: UnsafeMutableRawPointer? = dlopen(
+    "/System/Library/Frameworks/OpenGL.framework/OpenGL",
+    RTLD_NOW
+  )
+
   static private func getProcAddress(
     _ ctx: UnsafeMutableRawPointer?,
     _ name: UnsafePointer<Int8>?
   ) -> UnsafeMutableRawPointer? {
-    let symbol: CFString = CFStringCreateWithCString(
-      kCFAllocatorDefault,
-      name,
-      kCFStringEncodingASCII
-    )
-    let indentifier = CFBundleGetBundleWithIdentifier(
-      "com.apple.opengl" as CFString
-    )
-    let addr = CFBundleGetFunctionPointerForName(indentifier, symbol)
-
-    if addr == nil {
-      NSLog("Cannot get OpenGL function pointer!")
+    guard let name = name else {
+      return nil
     }
-    return addr
+    if let handle = openGLHandle, let address = dlsym(handle, name) {
+      return address
+    }
+    // RTLD_DEFAULT: fall back to the symbols the app already links.
+    if let address = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) {
+      return address
+    }
+    NSLog("Cannot get OpenGL function pointer: \(String(cString: name))")
+    return nil
   }
 }
